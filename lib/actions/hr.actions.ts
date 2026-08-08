@@ -6,6 +6,7 @@ import { getCurrentUser } from "@/lib/auth/session";
 import { requireRole } from "@/lib/auth/rbac";
 import { getUser } from "@/lib/store/index";
 import { raiseCUDRequest, resubmitCUDRequest } from "@/lib/domain/cud";
+import { getChecklistDefinitions, submitReview } from "@/lib/domain/review";
 
 function readString(formData: FormData, key: string): string {
   return String(formData.get(key) ?? "").trim();
@@ -54,6 +55,35 @@ export async function raiseHrCUDRequestAction(formData: FormData): Promise<void>
 
   revalidatePath("/hr/cud-requests");
   redirect("/hr/cud-requests");
+}
+
+export async function submitHrReviewAction(
+  requestId: string,
+  formData: FormData,
+): Promise<void> {
+  const officer = requireRole(await getCurrentUser(), ["HR_OFFICER"]);
+
+  const submissions = getChecklistDefinitions("HR").map((def) => ({
+    checklistItemId: def.id,
+    result: readString(formData, `result-${def.id}`) as "PASS" | "FAIL",
+    note: readString(formData, `note-${def.id}`) || undefined,
+    loadedVersion: Number(formData.get(`version-${def.id}`) ?? 0),
+  }));
+
+  const result = submitReview(requestId, "HR", officer.id, submissions);
+
+  if (result.outcome === "ROUTED_TO_MANAGER" || result.outcome === "NEEDS_INFO") {
+    revalidatePath("/hr/queue");
+    redirect("/hr/queue");
+  }
+
+  revalidatePath(`/hr/review/${requestId}`);
+  if (result.staleItemIds && result.staleItemIds.length > 0) {
+    redirect(
+      `/hr/review/${requestId}?stale=${encodeURIComponent(result.staleItemIds.join(","))}`,
+    );
+  }
+  redirect(`/hr/review/${requestId}`);
 }
 
 export async function resubmitHrCUDRequestAction(

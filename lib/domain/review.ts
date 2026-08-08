@@ -1,13 +1,23 @@
 import {
   getOnboardingRequest,
+  getUser,
   listDocumentsForRequest,
+  listOnboardingRequests,
   nextId,
   nextRoundRobinOfficer,
   saveDocumentRecord,
+  saveNeedsInfoQuery,
   saveOnboardingRequest,
 } from "@/lib/store/index";
 import { now } from "@/lib/clock";
-import type { ChecklistDefinition, DocumentRecord, Team, TeamReview } from "@/lib/types";
+import type {
+  ChecklistDefinition,
+  DocumentRecord,
+  OnboardingRequest,
+  ReviewItemResult,
+  Team,
+  TeamReview,
+} from "@/lib/types";
 
 // HR (4) and LEGAL (8) checklist items — fixed, static definitions, not stored
 // in the mutable store. Decision #9: the HR compliance-check item is generic
@@ -159,4 +169,134 @@ export function uploadDocument(input: {
   saveOnboardingRequest(request);
 
   return { document };
+}
+
+// Highest DocumentRecord.version currently on file for a checklist item, or 0
+// if nothing's been uploaded yet — the baseline the per-item stale-data guard
+// (Decision #14) compares against.
+export function getCurrentDocVersion(
+  requestId: string,
+  section: Team,
+  checklistItemId: string,
+): number {
+  const docs = listDocumentsForRequest(requestId, section).filter(
+    (d) => d.checklistItemId === checklistItemId,
+  );
+  return docs.length > 0 ? Math.max(...docs.map((d) => d.version)) : 0;
+}
+
+// Reviews currently sitting with this officer, in either team (only requests
+// still at the OFFICER stage and not yet approved — a clean review moves
+// currentStage to MANAGER and leaves the officer's queue).
+export function getOfficerQueue(officerId: string, team: Team): OnboardingRequest[] {
+  return listOnboardingRequests().filter((r) => {
+    const tr = team === "HR" ? r.hrTeam : r.legalTeam;
+    return tr.currentStage === "OFFICER" && tr.currentOwnerId === officerId;
+  });
+}
+
+export interface ReviewItemSubmission {
+  checklistItemId: string;
+  result: "PASS" | "FAIL";
+  note?: string;
+  loadedVersion: number; // doc version the reviewer saw when the form was rendered
+}
+
+export interface SubmitReviewResult {
+  success: boolean;
+  error?: string;
+  staleItemIds?: string[]; // items whose document changed since the form loaded —
+  // their submitted result was NOT saved; everything else was.
+  outcome?: "NEEDS_INFO" | "ROUTED_TO_MANAGER" | "INCOMPLETE";
+}
+
+// Decision #14 — the stale-data guard is per item, not whole-review: a
+// document that changed for item D since the reviewer loaded the page only
+// invalidates D's submission, leaving A/B/C's marks (already valid) saved.
+// Edge case #19 — any single failing item counts as an issue, no partial-pass
+// threshold. Edge case #20 — can't approve/reject against stale data, so the
+// overall PASS/FAIL decision is only made once every item has a fresh mark.
+export function submitReview(
+  requestId: string,
+  team: Team,
+  reviewerId: string,
+  submissions: ReviewItemSubmission[],
+): SubmitReviewResult {
+  const request = getOnboardingRequest(requestId);
+  if (!request) return { success: false, error: "Request not found." };
+  const teamReview = team === "HR" ? request.hrTeam : request.legalTeam;
+  if (teamReview.currentStage !== "OFFICER" || teamReview.currentOwnerId !== reviewerId) {
+    return { success: false, error: "This review isn't assigned to you." };
+  }
+
+  const staleItemIds: string[] = [];
+  for (const sub of submissions) {
+    const currentVersion = getCurrentDocVersion(requestId, team, sub.checklistItemId);
+    if (currentVersion > sub.loadedVersion) {
+      staleItemIds.push(sub.checklistItemId);
+      continue; // leave any prior stored result for this item untouched
+    }
+    const existing = teamReview.itemResults.find((r) => r.checklistItemId === sub.checklistItemId);
+    const entry: ReviewItemResult = {
+      checklistItemId: sub.checklistItemId,
+      result: sub.result,
+      note: sub.note,
+      reviewedAt: now(),
+      checkedAgainstDocVersion: currentVersion,
+    };
+    if (existing) {
+      Object.assign(existing, entry);
+    } else {
+      teamReview.itemResults.push(entry);
+    }
+  }
+
+  const definitions = getChecklistDefinitions(team);
+  const allReviewed = definitions.every((def) =>
+    teamReview.itemResults.some((r) => r.checklistItemId === def.id && (r.result === "PASS" || r.result === "FAIL")),
+  );
+
+  if (!allReviewed || staleItemIds.length > 0) {
+    saveOnboardingRequest(request);
+    return { success: true, staleItemIds, outcome: "INCOMPLETE" };
+  }
+
+  const anyFail = teamReview.itemResults.some((r) => r.result === "FAIL");
+  if (anyFail) {
+    const reviewer = getUser(reviewerId);
+    const query = saveNeedsInfoQuery({
+      id: nextId("query"),
+      onboardingRequestId: requestId,
+      team,
+      raisedByUserId: reviewerId,
+      raisedByRole: reviewer?.role ?? "HR_OFFICER",
+      raisedAt: now(),
+      currentOwnerUserId: reviewerId,
+      message: definitions
+        .filter((def) => teamReview.itemResults.find((r) => r.checklistItemId === def.id)?.result === "FAIL")
+        .map((def) => `${def.title}: ${teamReview.itemResults.find((r) => r.checklistItemId === def.id)?.note ?? "issue found"}`)
+        .join("; "),
+      relatedChecklistItemIds: definitions
+        .filter((def) => teamReview.itemResults.find((r) => r.checklistItemId === def.id)?.result === "FAIL")
+        .map((def) => def.id),
+      status: "OPEN",
+      reminderCount: 0,
+      responses: [],
+    });
+    teamReview.status = "NEEDS_INFO";
+    // currentStage/currentOwnerId stay with the officer — the seller's response
+    // routes back to whoever raised it (edge case #16), resolved in PR10.
+    void query;
+    saveOnboardingRequest(request);
+    return { success: true, outcome: "NEEDS_INFO" };
+  }
+
+  // Clean record -> routes to the officer's manager; tracker stays "pending"
+  // (edge case: not "approved" yet, that's the manager's call in PR10).
+  const officer = getUser(reviewerId);
+  teamReview.currentStage = "MANAGER";
+  teamReview.managerId = officer?.managerId;
+  teamReview.currentOwnerId = officer?.managerId;
+  saveOnboardingRequest(request);
+  return { success: true, outcome: "ROUTED_TO_MANAGER" };
 }
