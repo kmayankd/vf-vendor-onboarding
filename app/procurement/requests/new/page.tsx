@@ -13,7 +13,7 @@ export default async function NewProcurementRequestPage(
       <Card className="w-full max-w-[42rem]">
         <p className="text-body-sm font-body-sm text-on-surface-variant mb-md">
           Direct-create fallback — use when Finance Manager is unavailable. This
-          self-approves immediately and sends the invite (Decision #18).
+          self-approves immediately and sends the invite.
         </p>
         {error && (
           <p className="mb-md text-body-sm font-body-sm text-on-error-container bg-error-container rounded-md px-md py-sm">

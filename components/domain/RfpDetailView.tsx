@@ -147,7 +147,7 @@ export function RfpDetailView({ request, readOnly, error, issuePoAction, raiseQu
                     </span>
                   </div>
                   <p className="text-label-md font-label-md text-on-surface-variant">
-                    Not part of the closure gate (Decision #1).
+                    Not part of the closure gate.
                   </p>
                 </div>
               </div>

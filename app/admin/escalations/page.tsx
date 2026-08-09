@@ -18,8 +18,8 @@ export default async function AdminEscalationsPage(props: PageProps<"/admin/esca
       <div>
         <h1 className="text-h1 font-h1 text-on-surface">Escalations</h1>
         <p className="text-body-sm font-body-sm text-on-surface-variant">
-          Reassign-only (Decision #7) — no document or vendor detail, consistent with Admin
-          having no access to the onboarding flow itself.
+          Reassign-only — no document or vendor detail, consistent with Admin having no
+          access to the onboarding flow itself.
         </p>
       </div>
 
