@@ -1,5 +1,5 @@
 import { now, daysAdvanced } from "@/lib/clock";
-import { advanceClockDays } from "@/lib/actions/clock.actions";
+import { advanceClockDays, runDueRemindersNow } from "@/lib/actions/clock.actions";
 
 // Deliberately out-of-band styling (dashed border, monospace) so this reads as
 // tooling, not product UI — visible to every logged-in demo user regardless of
@@ -33,6 +33,14 @@ export async function SimClockWidget() {
           className="px-sm py-xs rounded border border-outline-variant text-label-md font-label-md text-on-surface-variant hover:bg-surface-container-low"
         >
           +1 day
+        </button>
+      </form>
+      <form action={runDueRemindersNow}>
+        <button
+          type="submit"
+          className="px-sm py-xs rounded border border-outline-variant text-label-md font-label-md text-on-surface-variant hover:bg-surface-container-low"
+        >
+          Run reminders
         </button>
       </form>
     </div>

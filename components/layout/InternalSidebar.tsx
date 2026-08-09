@@ -18,6 +18,7 @@ const NAV_ITEMS_BY_ROLE: Partial<Record<Role, NavItem[]>> = {
   PROCUREMENT_MANAGER: [
     { href: "/procurement/approvals", icon: "fact_check", label: "Approvals" },
     { href: "/procurement/rfps", icon: "request_quote", label: "Active RFPs" },
+    { href: "/procurement/escalations", icon: "report", label: "Escalations" },
     { href: "/procurement/requests/new", icon: "add_circle", label: "New Request" },
   ],
   FINANCE_MANAGER: [

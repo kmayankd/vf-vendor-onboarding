@@ -252,6 +252,10 @@ export function markSellerLoggedIn(sellerUserId: string): void {
       saveOnboardingRequest(request);
     }
   }
+  // Edge case #9 — re-check for duplicate-active conflicts every time this
+  // seller logs in (defensive; see flagDuplicateActiveConflicts for why this
+  // is normally unreachable through the UI alone).
+  flagDuplicateActiveConflicts(sellerUserId);
 }
 
 export function resubmitOnboardingRequest(
@@ -342,6 +346,129 @@ export function raiseProcurementQuery(
   saveOnboardingRequest(request);
   notifyAllStakeholders(request, "Procurement requested clarification from the vendor.");
   return { success: true };
+}
+
+export function listEscalatedRequests(): OnboardingRequest[] {
+  return listOnboardingRequests().filter((r) => r.escalation && !r.escalation.resolved);
+}
+
+export function rejectForNoResponse(
+  requestId: string,
+): { success: boolean; error?: string } {
+  const request = getOnboardingRequest(requestId);
+  if (!request) return { success: false, error: "Request not found." };
+  if (!request.escalation || request.escalation.resolved) {
+    return { success: false, error: "This request isn't escalated." };
+  }
+  if (request.escalation.type === "DUPLICATE_ACTIVE_CONFLICT") {
+    return { success: false, error: "Use the duplicate-conflict resolution action for this escalation." };
+  }
+  request.terminalRejection = "REJECTED_NO_RESPONSE";
+  request.terminalRejectedAt = now();
+  request.escalation.resolved = true;
+  saveOnboardingRequest(request);
+  notifyAllStakeholders(request, "Request rejected — vendor did not respond in time.");
+  return { success: true };
+}
+
+// Decision #6 — PM must explicitly pick which of two conflicting active
+// requests to close; no silent override. Called on the request being closed.
+export function resolveDuplicateConflict(
+  requestId: string,
+): { success: boolean; error?: string } {
+  const request = getOnboardingRequest(requestId);
+  if (!request) return { success: false, error: "Request not found." };
+  if (
+    !request.escalation ||
+    request.escalation.type !== "DUPLICATE_ACTIVE_CONFLICT" ||
+    request.escalation.resolved
+  ) {
+    return { success: false, error: "This request isn't part of an open duplicate conflict." };
+  }
+  request.terminalRejection = "REJECTED_DUPLICATE_CONFLICT";
+  request.terminalRejectedAt = now();
+  request.escalation.resolved = true;
+  saveOnboardingRequest(request);
+
+  // The sibling request(s) for the same vendor+RFP are no longer conflicted —
+  // clear their flag too so they drop out of the escalation queue.
+  for (const other of listOnboardingRequests()) {
+    if (other.id === request.id) continue;
+    if (
+      other.vendorId === request.vendorId &&
+      other.rfpId === request.rfpId &&
+      other.escalation?.type === "DUPLICATE_ACTIVE_CONFLICT" &&
+      !other.escalation.resolved
+    ) {
+      other.escalation.resolved = true;
+      saveOnboardingRequest(other);
+    }
+  }
+
+  notifyAllStakeholders(request, "Duplicate onboarding request closed by Procurement.");
+  return { success: true };
+}
+
+// Edge case #9 (Decision #24) — normally unreachable once intake-time blocking
+// (PR6) works, since two actives for the same vendor+RFP can never coexist.
+// Flags every active request sharing a vendor+RFP pair so Procurement must
+// explicitly resolve the conflict (Decision #6) rather than it going unnoticed.
+export function flagDuplicateActiveConflicts(sellerUserId: string): void {
+  const active = listOnboardingRequestsForSeller(sellerUserId).filter((r) =>
+    isActiveStatus(computeOverallStatus(r)),
+  );
+  const byKey = new Map<string, OnboardingRequest[]>();
+  for (const r of active) {
+    const key = `${r.vendorId}::${r.rfpId}`;
+    const list = byKey.get(key) ?? [];
+    list.push(r);
+    byKey.set(key, list);
+  }
+  for (const group of byKey.values()) {
+    if (group.length < 2) continue;
+    for (const r of group) {
+      if (!r.escalation || r.escalation.resolved) {
+        r.escalation = { type: "DUPLICATE_ACTIVE_CONFLICT", escalatedAt: now(), resolved: false };
+        saveOnboardingRequest(r);
+      }
+    }
+  }
+}
+
+// Demo/testing aid only (Decision #24) — directly constructs two active
+// requests for the same vendor+RFP+seller, bypassing createOnboardingRequest's
+// hard block, since that's the only way to reach edge case #9 for a demo.
+export function seedDuplicateConflictScenario(): OnboardingRequest[] {
+  const vendor = findOrCreateVendor("Duplicate Conflict Co", "ops@duplicateconflict.example");
+  const rfp = findOrCreateRfp("RFP-DEMO-DUPLICATE");
+  const seller = findOrCreateSellerUser(vendor);
+
+  const requests: OnboardingRequest[] = [];
+  for (let i = 0; i < 2; i++) {
+    const request: OnboardingRequest = {
+      id: nextId("req"),
+      vendorId: vendor.id,
+      rfpId: rfp.id,
+      createdByUserId: "user-procurement-manager",
+      createdByRole: "PROCUREMENT_MANAGER",
+      createdAt: now(),
+      budget: "50000",
+      timeline: "Q3 2026",
+      scopeOverview: `Demo duplicate-conflict scenario, request ${i + 1} of 2.`,
+      procurementApproval: "APPROVED",
+      procurementDecidedByUserId: "user-procurement-manager",
+      procurementDecidedAt: now(),
+      sellerUserId: seller.id,
+      inviteSentAt: now(),
+      loginReminder: { count: 0 },
+      hrTeam: initialTeamReview("HR"),
+      legalTeam: initialTeamReview("LEGAL"),
+    };
+    saveOnboardingRequest(request);
+    requests.push(request);
+  }
+  flagDuplicateActiveConflicts(seller.id);
+  return requests;
 }
 
 export function resolveProcurementQuery(

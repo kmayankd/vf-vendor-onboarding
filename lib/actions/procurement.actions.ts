@@ -9,7 +9,10 @@ import {
   createOnboardingRequest,
   issuePurchaseOrder,
   raiseProcurementQuery,
+  rejectForNoResponse,
   rejectOnboardingRequest,
+  resolveDuplicateConflict,
+  seedDuplicateConflictScenario,
 } from "@/lib/domain/onboarding";
 
 function readString(formData: FormData, key: string): string {
@@ -72,6 +75,33 @@ export async function raiseProcurementQueryAction(
   }
   revalidatePath(`/procurement/rfps/${requestId}`);
   redirect(`/procurement/rfps/${requestId}`);
+}
+
+export async function rejectForNoResponseAction(requestId: string): Promise<void> {
+  requireRole(await getCurrentUser(), ["PROCUREMENT_MANAGER"]);
+  const { error } = rejectForNoResponse(requestId);
+  if (error) {
+    redirect(`/procurement/escalations?error=${encodeURIComponent(error)}`);
+  }
+  revalidatePath("/procurement/escalations");
+  redirect("/procurement/escalations");
+}
+
+export async function resolveDuplicateConflictAction(requestId: string): Promise<void> {
+  requireRole(await getCurrentUser(), ["PROCUREMENT_MANAGER"]);
+  const { error } = resolveDuplicateConflict(requestId);
+  if (error) {
+    redirect(`/procurement/escalations?error=${encodeURIComponent(error)}`);
+  }
+  revalidatePath("/procurement/escalations");
+  redirect("/procurement/escalations");
+}
+
+export async function seedDuplicateConflictScenarioAction(): Promise<void> {
+  requireRole(await getCurrentUser(), ["PROCUREMENT_MANAGER"]);
+  seedDuplicateConflictScenario();
+  revalidatePath("/procurement/escalations");
+  redirect("/procurement/escalations");
 }
 
 export async function rejectOnboardingRequestAction(
