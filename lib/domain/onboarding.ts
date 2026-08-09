@@ -1,17 +1,21 @@
 import {
   findRfpByCode,
   findVendorByName,
+  getNeedsInfoQuery,
   getOnboardingRequest,
+  getUser,
   getVendor,
   listOnboardingRequests,
   listUsersByRole,
   nextId,
+  saveNeedsInfoQuery,
   saveOnboardingRequest,
   saveRfp,
   saveUser,
   saveVendor,
 } from "@/lib/store/index";
 import { now } from "@/lib/clock";
+import { notifyAllStakeholders } from "@/lib/domain/notifications";
 import type {
   OnboardingRequest,
   OverallStatus,
@@ -71,7 +75,10 @@ export function computeOverallStatus(r: OnboardingRequest): OverallStatus {
   if (r.procurementApproval === "PENDING") return "PENDING_PROCUREMENT_APPROVAL";
   // procurementApproval === 'APPROVED' from here on
   if (!r.sellerLoggedInAt) return "INVITE_SENT";
-  if (r.hrTeam.status === "NEEDS_INFO" || r.legalTeam.status === "NEEDS_INFO" || r.pmNeedsInfoQueryId) {
+  const pmQueryOpen = r.pmNeedsInfoQueryId
+    ? getNeedsInfoQuery(r.pmNeedsInfoQueryId)?.status !== "RESOLVED"
+    : false;
+  if (r.hrTeam.status === "NEEDS_INFO" || r.legalTeam.status === "NEEDS_INFO" || pmQueryOpen) {
     return "NEEDS_INFO_OUTSTANDING";
   }
   if (r.hrTeam.status === "APPROVED" && r.legalTeam.status === "APPROVED") {
@@ -267,5 +274,91 @@ export function resubmitOnboardingRequest(
   request.procurementDecisionNote = undefined;
   request.procurementDecidedAt = undefined;
   saveOnboardingRequest(request);
+  return { success: true };
+}
+
+// Decision #1 — the closure gate is a 2-of-2 (HR + Legal) gate; Finance's
+// status is informational only and never blocks PO issuance.
+export function issuePurchaseOrder(
+  requestId: string,
+  issuedByUserId: string,
+): { success: boolean; error?: string } {
+  const request = getOnboardingRequest(requestId);
+  if (!request) return { success: false, error: "Request not found." };
+  if (request.poIssuedAt) return { success: false, error: "PO already issued." };
+  if (request.hrTeam.status !== "APPROVED" || request.legalTeam.status !== "APPROVED") {
+    return { success: false, error: "Both HR and Legal must approve before issuing a PO." };
+  }
+
+  if (request.pmNeedsInfoQueryId) {
+    const query = getNeedsInfoQuery(request.pmNeedsInfoQueryId);
+    if (query && query.status !== "RESOLVED") {
+      query.status = "RESOLVED";
+      query.resolvedAt = now();
+      query.resolvedByUserId = issuedByUserId;
+      saveNeedsInfoQuery(query);
+    }
+  }
+
+  request.poIssuedAt = now();
+  request.poIssuedByUserId = issuedByUserId;
+  request.poNumber = `PO-${new Date(now()).getFullYear()}-${nextId("po").split("_")[1]}`;
+  saveOnboardingRequest(request);
+  notifyAllStakeholders(request, `Purchase Order ${request.poNumber} issued.`);
+  return { success: true };
+}
+
+// Decision #5 — a real NeedsInfoQuery (team: 'PROCUREMENT'), same seller-facing
+// panel and reminder/response mechanics as HR/Legal queries.
+export function raiseProcurementQuery(
+  requestId: string,
+  managerId: string,
+  message: string,
+): { success: boolean; error?: string } {
+  const request = getOnboardingRequest(requestId);
+  if (!request) return { success: false, error: "Request not found." };
+  if (request.pmNeedsInfoQueryId) {
+    const existing = getNeedsInfoQuery(request.pmNeedsInfoQueryId);
+    if (existing && existing.status !== "RESOLVED") {
+      return { success: false, error: "A procurement query is already open for this request." };
+    }
+  }
+
+  const manager = getUser(managerId);
+  const query = saveNeedsInfoQuery({
+    id: nextId("query"),
+    onboardingRequestId: requestId,
+    team: "PROCUREMENT",
+    raisedByUserId: managerId,
+    raisedByRole: manager?.role ?? "PROCUREMENT_MANAGER",
+    raisedAt: now(),
+    currentOwnerUserId: managerId,
+    message,
+    status: "OPEN",
+    reminderCount: 0,
+    responses: [],
+  });
+  request.pmNeedsInfoQueryId = query.id;
+  saveOnboardingRequest(request);
+  notifyAllStakeholders(request, "Procurement requested clarification from the vendor.");
+  return { success: true };
+}
+
+export function resolveProcurementQuery(
+  requestId: string,
+  managerId: string,
+): { success: boolean; error?: string } {
+  const request = getOnboardingRequest(requestId);
+  if (!request || !request.pmNeedsInfoQueryId) {
+    return { success: false, error: "No open procurement query for this request." };
+  }
+  const query = getNeedsInfoQuery(request.pmNeedsInfoQueryId);
+  if (!query || query.status === "RESOLVED") {
+    return { success: false, error: "No open procurement query for this request." };
+  }
+  query.status = "RESOLVED";
+  query.resolvedAt = now();
+  query.resolvedByUserId = managerId;
+  saveNeedsInfoQuery(query);
   return { success: true };
 }

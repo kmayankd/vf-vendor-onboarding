@@ -39,9 +39,12 @@ export default async function FinanceRfpsPage() {
             return (
               <Card key={request.id} className="flex flex-col gap-sm">
                 <div className="flex items-center justify-between">
-                  <p className="text-body-md font-body-md font-semibold text-on-surface">
+                  <Link
+                    href={`/finance/rfps/${request.id}`}
+                    className="text-body-md font-body-md font-semibold text-on-surface hover:text-primary"
+                  >
                     {vendor?.name} — {rfp?.code}
-                  </p>
+                  </Link>
                   <StatusBadge
                     status={
                       request.procurementApproval === "APPROVED"

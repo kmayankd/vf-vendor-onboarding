@@ -7,6 +7,8 @@ import { requireRole } from "@/lib/auth/rbac";
 import {
   approveOnboardingRequest,
   createOnboardingRequest,
+  issuePurchaseOrder,
+  raiseProcurementQuery,
   rejectOnboardingRequest,
 } from "@/lib/domain/onboarding";
 
@@ -46,6 +48,30 @@ export async function approveOnboardingRequestAction(requestId: string): Promise
   }
   revalidatePath("/procurement/approvals");
   redirect("/procurement/approvals");
+}
+
+export async function issuePurchaseOrderAction(requestId: string): Promise<void> {
+  const manager = requireRole(await getCurrentUser(), ["PROCUREMENT_MANAGER"]);
+  const { error } = issuePurchaseOrder(requestId, manager.id);
+  if (error) {
+    redirect(`/procurement/rfps/${requestId}?error=${encodeURIComponent(error)}`);
+  }
+  revalidatePath(`/procurement/rfps/${requestId}`);
+  redirect(`/procurement/rfps/${requestId}`);
+}
+
+export async function raiseProcurementQueryAction(
+  requestId: string,
+  formData: FormData,
+): Promise<void> {
+  const manager = requireRole(await getCurrentUser(), ["PROCUREMENT_MANAGER"]);
+  const message = readString(formData, "message");
+  const { error } = raiseProcurementQuery(requestId, manager.id, message);
+  if (error) {
+    redirect(`/procurement/rfps/${requestId}?error=${encodeURIComponent(error)}`);
+  }
+  revalidatePath(`/procurement/rfps/${requestId}`);
+  redirect(`/procurement/rfps/${requestId}`);
 }
 
 export async function rejectOnboardingRequestAction(
