@@ -6,7 +6,13 @@ import { getCurrentUser } from "@/lib/auth/session";
 import { requireRole } from "@/lib/auth/rbac";
 import { getUser } from "@/lib/store/index";
 import { raiseCUDRequest, resubmitCUDRequest } from "@/lib/domain/cud";
-import { getChecklistDefinitions, submitReview } from "@/lib/domain/review";
+import {
+  approveTeamReview,
+  getChecklistDefinitions,
+  raiseManagerQuery,
+  reopenTeamApproval,
+  submitReview,
+} from "@/lib/domain/review";
 
 function readString(formData: FormData, key: string): string {
   return String(formData.get(key) ?? "").trim();
@@ -84,6 +90,33 @@ export async function submitHrReviewAction(
     );
   }
   redirect(`/hr/review/${requestId}`);
+}
+
+export async function approveHrReviewAction(requestId: string, formData: FormData): Promise<void> {
+  const manager = requireRole(await getCurrentUser(), ["HR_MANAGER"]);
+  const note = readString(formData, "note") || undefined;
+  approveTeamReview(requestId, "HR", manager.id, note);
+  revalidatePath("/hr/queue");
+  redirect("/hr/queue");
+}
+
+export async function requestHrClarificationAction(
+  requestId: string,
+  formData: FormData,
+): Promise<void> {
+  const manager = requireRole(await getCurrentUser(), ["HR_MANAGER"]);
+  const message = readString(formData, "message");
+  raiseManagerQuery(requestId, "HR", manager.id, message);
+  revalidatePath("/hr/queue");
+  redirect("/hr/queue");
+}
+
+export async function reopenHrApprovalAction(requestId: string, formData: FormData): Promise<void> {
+  const manager = requireRole(await getCurrentUser(), ["HR_MANAGER"]);
+  const reason = readString(formData, "reason") || undefined;
+  reopenTeamApproval(requestId, "HR", manager.id, reason);
+  revalidatePath("/hr/queue");
+  redirect("/hr/queue");
 }
 
 export async function resubmitHrCUDRequestAction(

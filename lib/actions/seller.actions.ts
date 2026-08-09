@@ -4,8 +4,9 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { getCurrentSeller } from "@/lib/auth/session";
 import { requireRole } from "@/lib/auth/rbac";
-import { getOnboardingRequest } from "@/lib/store/index";
+import { getNeedsInfoQuery, getOnboardingRequest } from "@/lib/store/index";
 import { uploadDocument } from "@/lib/domain/review";
+import { respondToQuery } from "@/lib/domain/needsInfo";
 import type { Team } from "@/lib/types";
 
 export async function uploadDocumentAction(
@@ -34,6 +35,28 @@ export async function uploadDocumentAction(
     fileName: file.name,
     fileSizeBytes: file.size,
   });
+
+  revalidatePath("/seller");
+  redirect(`/seller?requestId=${requestId}`);
+}
+
+export async function respondToQueryAction(
+  queryId: string,
+  requestId: string,
+  formData: FormData,
+): Promise<void> {
+  const seller = requireRole(await getCurrentSeller(), ["SELLER"]);
+
+  const query = getNeedsInfoQuery(queryId);
+  const request = getOnboardingRequest(requestId);
+  if (!query || !request || request.sellerUserId !== seller.id || query.onboardingRequestId !== requestId) {
+    redirect("/seller");
+  }
+
+  const message = String(formData.get("message") ?? "").trim();
+  if (message.length > 0) {
+    respondToQuery(queryId, message);
+  }
 
   revalidatePath("/seller");
   redirect(`/seller?requestId=${requestId}`);

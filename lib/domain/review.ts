@@ -2,6 +2,7 @@ import {
   getOnboardingRequest,
   getUser,
   listDocumentsForRequest,
+  listNeedsInfoQueriesForRequest,
   listOnboardingRequests,
   nextId,
   nextRoundRobinOfficer,
@@ -10,6 +11,7 @@ import {
   saveOnboardingRequest,
 } from "@/lib/store/index";
 import { now } from "@/lib/clock";
+import { notifyAllStakeholders } from "@/lib/domain/notifications";
 import type {
   ChecklistDefinition,
   DocumentRecord,
@@ -18,6 +20,16 @@ import type {
   Team,
   TeamReview,
 } from "@/lib/types";
+
+function resolveOpenQueriesForTeam(requestId: string, team: Team, resolvedByUserId: string): void {
+  for (const query of listNeedsInfoQueriesForRequest(requestId)) {
+    if (query.team !== team || query.status === "RESOLVED") continue;
+    query.status = "RESOLVED";
+    query.resolvedAt = now();
+    query.resolvedByUserId = resolvedByUserId;
+    saveNeedsInfoQuery(query);
+  }
+}
 
 // HR (4) and LEGAL (8) checklist items — fixed, static definitions, not stored
 // in the mutable store. Decision #9: the HR compliance-check item is generic
@@ -285,18 +297,147 @@ export function submitReview(
     });
     teamReview.status = "NEEDS_INFO";
     // currentStage/currentOwnerId stay with the officer — the seller's response
-    // routes back to whoever raised it (edge case #16), resolved in PR10.
+    // routes back to whoever raised it (edge case #16).
     void query;
     saveOnboardingRequest(request);
+    notifyAllStakeholders(request, `${team} review needs more information from the vendor.`);
     return { success: true, outcome: "NEEDS_INFO" };
   }
 
   // Clean record -> routes to the officer's manager; tracker stays "pending"
-  // (edge case: not "approved" yet, that's the manager's call in PR10).
+  // (not "approved" yet, that's the manager's call). A clean re-review also
+  // resolves any open query this officer previously raised for this team.
   const officer = getUser(reviewerId);
+  teamReview.status = "PENDING";
   teamReview.currentStage = "MANAGER";
   teamReview.managerId = officer?.managerId;
   teamReview.currentOwnerId = officer?.managerId;
+  resolveOpenQueriesForTeam(requestId, team, reviewerId);
   saveOnboardingRequest(request);
   return { success: true, outcome: "ROUTED_TO_MANAGER" };
+}
+
+// Requests currently sitting with this manager for final approval — routed
+// here by a clean officer review (submitReview) or reopened back to review by
+// the manager themself.
+export function getManagerQueue(managerId: string, team: Team): OnboardingRequest[] {
+  return listOnboardingRequests().filter((r) => {
+    const tr = team === "HR" ? r.hrTeam : r.legalTeam;
+    return tr.currentStage === "MANAGER" && tr.currentOwnerId === managerId;
+  });
+}
+
+// Requests this manager has already approved — kept discoverable so they can
+// use the Reopen action (Decision #1 — lives only on this workspace).
+export function getManagerApprovedList(managerId: string, team: Team): OnboardingRequest[] {
+  return listOnboardingRequests().filter((r) => {
+    const tr = team === "HR" ? r.hrTeam : r.legalTeam;
+    return tr.status === "APPROVED" && tr.approvedByUserId === managerId;
+  });
+}
+
+export function approveTeamReview(
+  requestId: string,
+  team: Team,
+  managerId: string,
+  note?: string,
+): { success: boolean; error?: string } {
+  const request = getOnboardingRequest(requestId);
+  if (!request) return { success: false, error: "Request not found." };
+  const teamReview = team === "HR" ? request.hrTeam : request.legalTeam;
+  if (teamReview.currentStage !== "MANAGER" || teamReview.currentOwnerId !== managerId) {
+    return { success: false, error: "This approval isn't assigned to you." };
+  }
+
+  teamReview.status = "APPROVED";
+  teamReview.approvedAt = now();
+  teamReview.approvedByUserId = managerId;
+  teamReview.approvalNote = note;
+  teamReview.currentStage = "DONE";
+  teamReview.currentOwnerId = undefined;
+  resolveOpenQueriesForTeam(requestId, team, managerId);
+  saveOnboardingRequest(request);
+  notifyAllStakeholders(request, `${team} approved this onboarding request.`);
+  return { success: true };
+}
+
+// Manager's own "Request Clarification" — a real NeedsInfoQuery (Decision #15
+// notification pipeline), owned by the manager since they raised it.
+export function raiseManagerQuery(
+  requestId: string,
+  team: Team,
+  managerId: string,
+  message: string,
+): { success: boolean; error?: string } {
+  const request = getOnboardingRequest(requestId);
+  if (!request) return { success: false, error: "Request not found." };
+  const teamReview = team === "HR" ? request.hrTeam : request.legalTeam;
+  if (teamReview.currentStage !== "MANAGER" || teamReview.currentOwnerId !== managerId) {
+    return { success: false, error: "This approval isn't assigned to you." };
+  }
+
+  const manager = getUser(managerId);
+  saveNeedsInfoQuery({
+    id: nextId("query"),
+    onboardingRequestId: requestId,
+    team,
+    raisedByUserId: managerId,
+    raisedByRole: manager?.role ?? (team === "HR" ? "HR_MANAGER" : "LEGAL_MANAGER"),
+    raisedAt: now(),
+    currentOwnerUserId: managerId,
+    message,
+    status: "OPEN",
+    reminderCount: 0,
+    responses: [],
+  });
+  teamReview.status = "NEEDS_INFO";
+  saveOnboardingRequest(request);
+  notifyAllStakeholders(request, `${team} requested clarification from the vendor.`);
+  return { success: true };
+}
+
+// Idempotent reopen (see Architecture note on why no locks are needed): a
+// second back-to-back reopen from the other team reads wasPoIssued = false
+// and sends only its own plain notice, no duplicate PO-reversal notification.
+export function reopenTeamApproval(
+  requestId: string,
+  team: Team,
+  actorUserId: string,
+  reason?: string,
+): { success: boolean; error?: string } {
+  const request = getOnboardingRequest(requestId);
+  if (!request) return { success: false, error: "Request not found." };
+  const teamReview = team === "HR" ? request.hrTeam : request.legalTeam;
+  if (teamReview.status !== "APPROVED") {
+    return { success: false, error: "Only an approved review can be reopened." };
+  }
+
+  const wasPoIssued = request.poIssuedAt != null;
+  teamReview.reopenedHistory.push({
+    reopenedByUserId: actorUserId,
+    reopenedAt: now(),
+    previousStatus: "APPROVED",
+    poWasReverted: wasPoIssued,
+    reason,
+  });
+  teamReview.status = "PENDING";
+  teamReview.approvedAt = undefined;
+  teamReview.approvedByUserId = undefined;
+  teamReview.approvalNote = undefined;
+  teamReview.currentStage = teamReview.officerId ? "OFFICER" : "MANAGER";
+  teamReview.currentOwnerId = teamReview.officerId ?? actorUserId;
+
+  if (wasPoIssued) {
+    request.poIssuedAt = undefined;
+    request.poIssuedByUserId = undefined;
+    request.poNumber = undefined;
+  }
+  saveOnboardingRequest(request);
+  notifyAllStakeholders(
+    request,
+    wasPoIssued
+      ? `PO reversed — ${team} approval was reopened.`
+      : `${team} approval was reopened; status reverted to pending.`,
+  );
+  return { success: true };
 }
