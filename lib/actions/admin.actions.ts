@@ -6,6 +6,7 @@ import { getCurrentUser } from "@/lib/auth/session";
 import { requireRole } from "@/lib/auth/rbac";
 import { createUser, deleteUser, updateUser } from "@/lib/domain/users";
 import { approveCUDRequest, rejectCUDRequest } from "@/lib/domain/cud";
+import { reassignEscalatedReviewToOfficer } from "@/lib/domain/review";
 import type { Role } from "@/lib/types";
 
 function readString(formData: FormData, key: string): string {
@@ -90,4 +91,18 @@ export async function rejectCUDRequestAction(
   }
   revalidatePath("/admin/cud-requests");
   redirect("/admin/cud-requests");
+}
+
+export async function reassignEscalatedReviewAction(
+  requestId: string,
+  formData: FormData,
+): Promise<void> {
+  const admin = requireRole(await getCurrentUser(), ["SYSTEM_ADMIN"]);
+  const newOfficerId = readString(formData, "newOfficerId");
+  const { error } = reassignEscalatedReviewToOfficer(requestId, admin.id, newOfficerId);
+  if (error) {
+    redirect(`/admin/escalations?error=${encodeURIComponent(error)}`);
+  }
+  revalidatePath("/admin/escalations");
+  redirect("/admin/escalations");
 }

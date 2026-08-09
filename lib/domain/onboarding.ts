@@ -16,6 +16,7 @@ import {
 } from "@/lib/store/index";
 import { now } from "@/lib/clock";
 import { notifyAllStakeholders } from "@/lib/domain/notifications";
+import { logAudit } from "@/lib/domain/audit";
 import type {
   OnboardingRequest,
   OverallStatus,
@@ -308,6 +309,13 @@ export function issuePurchaseOrder(
   request.poIssuedByUserId = issuedByUserId;
   request.poNumber = `PO-${new Date(now()).getFullYear()}-${nextId("po").split("_")[1]}`;
   saveOnboardingRequest(request);
+  logAudit({
+    entityType: "ONBOARDING_REQUEST",
+    entityId: requestId,
+    action: "PO_ISSUED",
+    actorUserId: issuedByUserId,
+    details: { poNumber: request.poNumber },
+  });
   notifyAllStakeholders(request, `Purchase Order ${request.poNumber} issued.`);
   return { success: true };
 }

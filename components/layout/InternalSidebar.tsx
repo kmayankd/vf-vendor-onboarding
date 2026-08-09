@@ -14,6 +14,8 @@ const NAV_ITEMS_BY_ROLE: Partial<Record<Role, NavItem[]>> = {
     { href: "/admin", icon: "dashboard", label: "Dashboard" },
     { href: "/admin/users", icon: "group", label: "Users" },
     { href: "/admin/cud-requests", icon: "rule", label: "CUD Requests" },
+    { href: "/admin/escalations", icon: "report", label: "Escalations" },
+    { href: "/admin/audit-log", icon: "history", label: "Audit Log" },
   ],
   PROCUREMENT_MANAGER: [
     { href: "/procurement/approvals", icon: "fact_check", label: "Approvals" },

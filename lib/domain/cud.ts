@@ -1,6 +1,7 @@
 import { getCUDRequest, listCUDRequests, nextId, saveCUDRequest } from "@/lib/store/index";
 import { now } from "@/lib/clock";
 import { createUser, deleteUser, updateUser, type UserUpdateInput } from "@/lib/domain/users";
+import { logAudit } from "@/lib/domain/audit";
 import type { CUDRequest, User } from "@/lib/types";
 
 type Draft = Partial<Pick<User, "name" | "email" | "username" | "role" | "managerId">>;
@@ -79,6 +80,13 @@ export function approveCUDRequest(
   request.decidedAt = now();
   request.decidedByUserId = adminUserId;
   saveCUDRequest(request);
+  logAudit({
+    entityType: "CUD_REQUEST",
+    entityId: id,
+    action: "CUD_APPROVED",
+    actorUserId: adminUserId,
+    details: { cudAction: request.action, targetUserId: request.targetUserId },
+  });
   return { success: true };
 }
 
@@ -97,6 +105,13 @@ export function rejectCUDRequest(
   request.decidedByUserId = adminUserId;
   request.rejectionNote = rejectionNote;
   saveCUDRequest(request);
+  logAudit({
+    entityType: "CUD_REQUEST",
+    entityId: id,
+    action: "CUD_REJECTED",
+    actorUserId: adminUserId,
+    details: { cudAction: request.action, targetUserId: request.targetUserId, rejectionNote },
+  });
   return { success: true };
 }
 

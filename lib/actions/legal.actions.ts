@@ -8,6 +8,8 @@ import { getUser } from "@/lib/store/index";
 import { raiseCUDRequest, resubmitCUDRequest } from "@/lib/domain/cud";
 import {
   approveTeamReview,
+  delegateInheritedReview,
+  escalateInheritedReviewToAdmin,
   getChecklistDefinitions,
   raiseManagerQuery,
   reopenTeamApproval,
@@ -116,6 +118,24 @@ export async function reopenLegalApprovalAction(
   const manager = requireRole(await getCurrentUser(), ["LEGAL_MANAGER"]);
   const reason = readString(formData, "reason") || undefined;
   reopenTeamApproval(requestId, "LEGAL", manager.id, reason);
+  revalidatePath("/legal/queue");
+  redirect("/legal/queue");
+}
+
+export async function delegateLegalInheritedReviewAction(
+  requestId: string,
+  formData: FormData,
+): Promise<void> {
+  const manager = requireRole(await getCurrentUser(), ["LEGAL_MANAGER"]);
+  const newOfficerId = readString(formData, "newOfficerId");
+  delegateInheritedReview(requestId, "LEGAL", manager.id, newOfficerId);
+  revalidatePath("/legal/queue");
+  redirect("/legal/queue");
+}
+
+export async function escalateLegalInheritedReviewAction(requestId: string): Promise<void> {
+  const manager = requireRole(await getCurrentUser(), ["LEGAL_MANAGER"]);
+  escalateInheritedReviewToAdmin(requestId, "LEGAL", manager.id);
   revalidatePath("/legal/queue");
   redirect("/legal/queue");
 }

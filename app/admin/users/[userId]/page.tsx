@@ -37,7 +37,10 @@ export default async function EditUserPage(props: PageProps<"/admin/users/[userI
         : [];
 
   const { reportingOfficers, activeRequestCount } = getUserDependents(userId);
-  const hasDependents = reportingOfficers.length > 0 || activeRequestCount > 0;
+  // Decision #11/#16 — an officer's active review involvement cascades to
+  // their manager on delete rather than blocking it; only a manager's own
+  // dependents (reports or active requests) block deletion (Decision #21).
+  const hasDependents = reportingOfficers.length > 0 || (!isOfficerRole && activeRequestCount > 0);
 
   return (
     <main className="p-xl flex justify-center">
@@ -115,11 +118,19 @@ export default async function EditUserPage(props: PageProps<"/admin/users/[userI
               Reassign or resolve these before deleting.
             </p>
           ) : (
-            <form action={deleteUserAction.bind(null, user.id)}>
-              <Button type="submit" variant="danger">
-                Delete {user.name}
-              </Button>
-            </form>
+            <>
+              {isOfficerRole && activeRequestCount > 0 && (
+                <p className="text-body-sm font-body-sm text-on-surface-variant">
+                  Involved in {activeRequestCount} onboarding request(s) — deleting will hand these
+                  to {user.managerId ? "their manager" : "no one (no manager set)"} to delegate or escalate.
+                </p>
+              )}
+              <form action={deleteUserAction.bind(null, user.id)}>
+                <Button type="submit" variant="danger">
+                  Delete {user.name}
+                </Button>
+              </form>
+            </>
           )}
         </div>
       </Card>

@@ -82,8 +82,9 @@ export interface TeamReview {
 // tracked via ReviewItemResult.checkedAgainstDocVersion instead.
 
 export interface EscalationFlag {
-  type: "SELLER_LOGIN_TIMEOUT" | "QUERY_TIMEOUT" | "DUPLICATE_ACTIVE_CONFLICT";
+  type: "SELLER_LOGIN_TIMEOUT" | "QUERY_TIMEOUT" | "DUPLICATE_ACTIVE_CONFLICT" | "OFFICER_REASSIGNMENT";
   relatedQueryId?: string;
+  team?: Team; // OFFICER_REASSIGNMENT only — which section (hrTeam/legalTeam) needs reassignment
   escalatedAt: number;
   resolved: boolean;
 }

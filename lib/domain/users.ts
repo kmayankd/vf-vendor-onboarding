@@ -8,6 +8,8 @@ import {
   saveUser,
 } from "@/lib/store/index";
 import { now } from "@/lib/clock";
+import { cascadeReassignOfficerReviews } from "@/lib/domain/review";
+import { logAudit } from "@/lib/domain/audit";
 import type { Role, User } from "@/lib/types";
 
 export interface UserInput {
@@ -93,8 +95,12 @@ export function getUserDependents(id: string): UserDependents {
   return { reportingOfficers, activeRequestCount };
 }
 
-// Decision #21 — Admin's delete action is blocked (not cascaded) when the target
-// has reporting officers or active onboarding-request involvement.
+// Decision #21 — Admin's delete action is blocked (not cascaded) for a manager
+// with reporting officers or active onboarding-request involvement. Decision
+// #11/#16 draws the opposite line for officers: an HR/Legal Officer's pending
+// reviews cascade to their manager instead of blocking the delete, since the
+// manager can always review directly and gets an explicit Delegate/Escalate
+// choice for anything they inherit.
 export function deleteUser(id: string): { success: boolean; error?: string } {
   const user = getUser(id);
   if (!user) return { success: false, error: "User not found." };
@@ -106,7 +112,11 @@ export function deleteUser(id: string): { success: boolean; error?: string } {
       error: `Cannot delete: ${reportingOfficers.length} officer(s) report to this user. Reassign them first.`,
     };
   }
-  if (activeRequestCount > 0) {
+
+  const isOfficer = user.role === "HR_OFFICER" || user.role === "LEGAL_OFFICER";
+  if (isOfficer) {
+    cascadeReassignOfficerReviews(id);
+  } else if (activeRequestCount > 0) {
     return {
       success: false,
       error: `Cannot delete: this user has active involvement in ${activeRequestCount} onboarding request(s).`,
@@ -114,5 +124,11 @@ export function deleteUser(id: string): { success: boolean; error?: string } {
   }
 
   deleteUserRecord(id);
+  logAudit({
+    entityType: "USER",
+    entityId: id,
+    action: "DELETE_USER",
+    details: { role: user.role, cascaded: isOfficer },
+  });
   return { success: true };
 }
