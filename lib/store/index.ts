@@ -85,6 +85,11 @@ export function listUsersByRole(role: User["role"]): User[] {
   return listUsers().filter((u) => u.role === role && u.active);
 }
 
+export function findUserByUsername(username: string): User | undefined {
+  const target = username.trim().toLowerCase();
+  return listUsers().find((u) => u.username.trim().toLowerCase() === target);
+}
+
 export function findUserByEmailOrUsername(
   email: string,
   username: string,
