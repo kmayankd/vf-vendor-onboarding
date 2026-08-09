@@ -62,7 +62,6 @@ export default async function LoginPage(props: PageProps<"/login">) {
               </li>
             ))}
           </ul>
-          <p className="mt-sm">Password for every internal account: VMSpwd001</p>
         </details>
       </Card>
     </main>

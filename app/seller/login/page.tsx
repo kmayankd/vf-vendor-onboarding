@@ -64,7 +64,6 @@ export default async function SellerLoginPage(props: PageProps<"/seller/login">)
                 </li>
               ))}
             </ul>
-            <p className="mt-sm">Password for every vendor account: VMSseller001</p>
           </details>
         )}
       </Card>
